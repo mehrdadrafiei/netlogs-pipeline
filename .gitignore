@@ -1,0 +1,14 @@
+# Provided input data and generated data (never commit)
+network_logs_dirty.csv
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Environment
+.env
+.env.*
