@@ -49,7 +49,6 @@ mkdir -p data && cp /path/to/network_logs_dirty.csv data/
 | `NETLOGS_TS_GATE` | `0.05` | stop when more than this share of rows has a bad timestamp |
 | `NETLOGS_MIN_CLEAN_RATIO` | `0.5` | warn (never stop) when staged / raw is below this |
 | `NETLOGS_SLOW_STEP_SECONDS` | `300` | warn when a step takes longer |
-| `NETLOGS_SQL_DIR` | `<repo>/sql` | where the SQL files are |
 | `NETLOGS_FAIL_AT` | unset | test hook, fail on purpose at `<step>:<point>`, see the runbook |
 
 ## Run
@@ -72,7 +71,7 @@ python -m netlogs.cli test                                            # the pyte
 ```
 
 Exit codes: `0` ok, `1` a step or command failed, `2` bad arguments or configuration, `3` stopped by the
-timestamp gate, `4` another run holds the lock. A `Makefile` wraps the common commands.
+timestamp gate, `4` another run holds the lock.
 
 Expected result for the provided file: 10,300 raw rows, **9,382 staged, 918 rejected**
 (duplicate 287, invalid timestamp 190, invalid port 125, out of range 100, invalid IP 85, missing IP 81,
@@ -80,19 +79,27 @@ negative bytes 50), 35 imputed `bytes` values (median 5,187,972), 9,382 mart row
 
 ## Re-running a batch
 
-A batch is one file, identified by the SHA-256 of its bytes. Every step is safe to repeat.
+A batch is one file, identified by the SHA-256 of its bytes. Every step is idempotent, so running again is always safe.
 
 | I want to | run | effect |
 |---|---|---|
-| run the same file again | `run --file F` | resumes at the first step that failed or is stale, otherwise does nothing |
-| repeat everything | `run --file F --force` | validate, clean, aggregate and load again with identical results (ingest is a no-op) |
-| rebuild from a step | `run --file F --from-step clean` | that step and every later one |
-| retry a failed step | `run --file F`, or the step alone | a failed step rolled back completely, so there is nothing to clean up |
+| repeat everything | `run --file F` | every step again with identical results (ingest is a no-op for a known file) |
+| retry after a failure | `run --file F --from-step aggregate` | that step and every later one, the earlier work is not redone |
+| rebuild after a rule change | `run --file F --from-step clean` | staging, quarantine and the mart are rebuilt, dates that lost all rows are refreshed |
+| run one step | `clean --file F` (or `validate`, `aggregate`, `load`) | each step checks that the one before it succeeded |
 | add late or corrected events | `run --file NEW` | a new batch, only the dates it touches are recomputed |
 
-Raw is never touched by a re-run. Re-ingesting known bytes is a no-op, also under another file name.
-A step counts as stale when the step before it has finished more recently, for example after `clean` was run
-by hand. Details and demonstrations are in the runbook.
+A failed step rolled back completely, so there is nothing to clean up first. Raw is never touched by a re-run,
+and re-ingesting known bytes is a no-op, also under another file name. Details are in the runbook.
+
+### Idempotency approach per layer
+
+| layer | table | unique key | technique |
+|---|---|---|---|
+| raw | `raw_network_logs`, `etl_batches` | `batch_id` (file hash), plus row number | `INSERT ... ON CONFLICT DO NOTHING` on the batch, COPY only when it is new |
+| staging | `stg_network_logs` | `batch_id` + timestamp, src_ip, dst_ip, port | delete the batch's rows and rebuild them from raw in one transaction |
+| quarantine | `rejected_network_logs` | `batch_id` + `source_record_id` | same delete and rebuild, same transaction |
+| mart | `mart_daily_network_stats` | `event_date` + `src_ip` | delete the affected dates and insert the recomputed rows in one transaction (not an upsert, so groups that no longer exist disappear) |
 
 ## Tests
 
@@ -101,11 +108,16 @@ export TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/netlogs
 python -m netlogs.cli test            # or: pytest -q. Extra arguments go to pytest, e.g. test -x -k recovery
 ```
 
-Without `TEST_DATABASE_URL` only the 25 database-free tests run and the rest skip. Each database test
-creates and drops its own schema, so nothing touches your data. The suite (107 tests) covers the four required
-checks (no duplicate mart keys, no bad timestamps, no negative bytes, idempotent re-runs in every layer), golden counts,
-the SQL parsers, the analytics queries, late batches, the timestamp gate, the lock, and failure injection with
-resume. `tests/test_golden_real_csv.py` checks the real file when `data/network_logs_dirty.csv` exists.
+Without `TEST_DATABASE_URL` the database tests are skipped. Each one creates and drops its own schema, so nothing
+touches your data. The suite is 26 tests (48 cases), one file per topic:
+
+| file | covers |
+|---|---|
+| `test_pipeline.py` | the four required tests (no duplicate mart keys, no bad timestamps, no negative bytes, idempotent re-runs in every layer), then validation counts, cleaning and quarantine, daily aggregation, the report |
+| `test_recovery.py` | the 5 percent gate, failure injection in every step with retry, a failed re-run keeping the old output, bad input and reordered columns, the lock, a late batch, a rule change, retracting a batch |
+| `test_analytics.py` | Q1, Q2 and Q3 on tiny batches |
+| `test_parsing.py` | the strict SQL parsers, bytes edge cases, the shape of the SQL files |
+| `test_golden_real_csv.py` | the real file's numbers, skipped when `data/network_logs_dirty.csv` is absent |
 
 ## Performance
 

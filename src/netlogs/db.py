@@ -28,7 +28,7 @@ EXIT_LOCKED = 4       # another pipeline run holds the lock
 
 STEPS = ["ingest", "validate", "clean", "aggregate", "load"]
 
-SQL_DIR = Path(os.environ.get("NETLOGS_SQL_DIR") or Path(__file__).resolve().parents[2] / "sql")
+SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
 SLOW_STEP_SECONDS = float(os.environ.get("NETLOGS_SLOW_STEP_SECONDS", "300"))
 LOCK_CLASS = 4711  # first key of the advisory lock, the second one is derived from the schema
 
@@ -216,44 +216,6 @@ def latest_status(conn: psycopg.Connection, batch_id: str, step: str) -> str | N
         (batch_id, step),
     ).fetchone()
     return row["status"] if row else None
-
-
-_LATEST_RUN_PER_STEP = """
-SELECT DISTINCT ON (step) step, status
-FROM etl_step_runs
-WHERE batch_id = %s
-ORDER BY step, run_id DESC
-"""
-
-# Latest run per step that did the step's work. A repeated ingest of a known file is logged as
-# SUCCEEDED with details.skipped and is left out here, otherwise every plain re-run would look
-# like new upstream output and mark all later steps stale.
-_LATEST_REAL_SUCCESS = """
-SELECT step, max(run_id) AS run_id
-FROM etl_step_runs
-WHERE batch_id = %s AND status = 'SUCCEEDED' AND details ->> 'skipped' IS NULL
-GROUP BY step
-"""
-
-
-def first_stale_step(conn: psycopg.Connection, batch_id: str) -> str | None:
-    """First step that must run for the batch to be complete and current, or None.
-
-    A step must run when its latest run did not succeed, or when it last succeeded before the step
-    upstream of it did (so its input has changed since). run_id order is completion order, which is
-    meaningful because there is a single writer.
-    """
-    latest = {r["step"]: r["status"] for r in conn.execute(_LATEST_RUN_PER_STEP, (batch_id,)).fetchall()}
-    done = {r["step"]: r["run_id"] for r in conn.execute(_LATEST_REAL_SUCCESS, (batch_id,)).fetchall()}
-    upstream = None
-    for step in STEPS:
-        mine = done.get(step)
-        if latest.get(step) != "SUCCEEDED" or mine is None:
-            return step
-        if upstream is not None and mine < upstream:
-            return step
-        upstream = mine
-    return None
 
 
 def _finish(conn, step, batch_id, started, t0, status, result, error=None) -> None:

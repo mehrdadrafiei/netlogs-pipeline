@@ -1,7 +1,7 @@
 """Command line entry point:  python -m netlogs.cli <command> [options]
 
 Configuration (environment): DATABASE_URL (required), NETLOGS_SCHEMA (optional, isolates tables in
-a schema), NETLOGS_SQL_DIR, NETLOGS_TS_GATE, NETLOGS_MIN_CLEAN_RATIO, NETLOGS_SLOW_STEP_SECONDS.
+a schema), NETLOGS_TS_GATE, NETLOGS_MIN_CLEAN_RATIO, NETLOGS_SLOW_STEP_SECONDS.
 NETLOGS_FAIL_AT=<step>:<point> (for example clean:after_sql) makes that step fail on purpose, for
 recovery tests and demos. Leave it unset otherwise.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 from .aggregate import aggregate, load
 from .clean import clean
 from .db import (EXIT_FAILED, EXIT_GATE_STOP, EXIT_LOCKED, EXIT_OK, EXIT_USAGE, STEPS, ConfigError,
-                 GateStop, LockHeld, connect, first_stale_step, init_db, log_event, pipeline_lock,
+                 GateStop, LockHeld, connect, init_db, log_event, pipeline_lock,
                  setup_logging, short_error)
 from .ingest import file_sha256, ingest
 from .report import report
@@ -51,22 +51,11 @@ def cmd_batch_step(args) -> int:
 
 
 def cmd_run(args) -> int:
-    """Run ingest..load for a file. Without options it resumes at the first step that has not
-    succeeded or whose upstream step has finished more recently (see first_stale_step)."""
+    """Run ingest..load for a file. Every step is idempotent, so running it again is always safe.
+    --from-step retries from one step on (after a failure, say) without redoing the earlier ones."""
     batch_id = file_sha256(args.file)
     with connect() as conn, pipeline_lock(conn):
-        if args.force:
-            start = "ingest"
-        elif args.from_step:
-            start = args.from_step
-        else:
-            start = first_stale_step(conn, batch_id)
-        if start is None:
-            log_event("INFO", "run_nothing_to_do", batch_id=batch_id)
-            print(batch_id)
-            return EXIT_OK
-        # A step that is re-run changes its output, so every later step runs again too.
-        for step in STEPS[STEPS.index(start):]:
+        for step in STEPS[STEPS.index(args.from_step or "ingest"):]:
             if step == "ingest":
                 ingest(conn, args.file)
             else:
@@ -111,8 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("run", help="ingest, validate, clean, aggregate and load a file")
     p.add_argument("--file", required=True)
-    p.add_argument("--from-step", choices=STEPS, help="start at this step instead of resuming")
-    p.add_argument("--force", action="store_true", help="re-run every step, starting with ingest")
+    p.add_argument("--from-step", choices=STEPS, help="start at this step (default: ingest)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("report", help="print the data-quality report for a batch")

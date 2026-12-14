@@ -76,6 +76,7 @@ def _validate(conn: psycopg.Connection, batch_id: str) -> StepResult:
         "invalid_port_rate": counts["invalid_port"] / total,
     }
 
+    log_event("INFO", "dq_counts", batch_id=batch_id, **counts)  # the Part 2 check counts, one log line
     metrics = [(name, value, None, "OK") for name, value in counts.items()]
     stop_reason = None
     for name, value in rates.items():
