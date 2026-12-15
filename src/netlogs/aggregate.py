@@ -35,5 +35,8 @@ def _load(conn: psycopg.Connection, batch_id: str) -> StepResult:
     fail_point("load", "after_sql")  # the swap has run, so a failure here must leave the old mart intact
     if s["rows_in"] != s["rows_out"]:  # raising rolls the swap back
         raise StepError(f"mart row count mismatch: {s['rows_in']} prepared, {s['rows_out']} in mart")
+    if s["work_events"] != s["staged_events"]:  # staging moved since aggregate ran, so the swap would be stale
+        raise StepError(f"stale hand-off: aggregate counted {s['work_events']} events, staging now has "
+                        f"{s['staged_events']} for those dates, re-run aggregate first")
     return StepResult(rows_in=s["rows_in"], rows_out=s["rows_out"],
                       details={"dates_swapped": s["dates_swapped"]})

@@ -205,9 +205,8 @@ CREATE TABLE IF NOT EXISTS mart_daily_network_stats (
 
 -- Batch-scoped hand-off between `aggregate` (writes) and `load` (swaps into the mart), same
 -- shape as the mart. Rows are kept after load for audit, and re-aggregating a batch replaces them.
--- Assumes a single writer and `aggregate` followed immediately by `load` (what `run` does).
--- Running `load` alone long after `aggregate` can publish stale numbers if another batch touched
--- the same dates in between, so re-run `aggregate` first. Production alternatives are in DESIGN.md.
+-- `load` compares the event count of these rows with staging for the same dates and refuses to
+-- swap when they differ, so a `load` run long after `aggregate` cannot publish stale numbers.
 -- The affected dates (current staging dates plus the previous aggregate run's dates) are kept in
 -- etl_step_runs.details->'affected_dates', so dates that lost all rows on a re-clean still refresh.
 CREATE TABLE IF NOT EXISTS mart_batch_work (

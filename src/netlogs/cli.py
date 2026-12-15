@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from .aggregate import aggregate, load
 from .clean import clean
 from .db import (EXIT_FAILED, EXIT_GATE_STOP, EXIT_LOCKED, EXIT_OK, EXIT_USAGE, STEPS, ConfigError,
-                 GateStop, LockHeld, connect, init_db, log_event, pipeline_lock,
+                 GateStop, LockHeld, StepError, connect, init_db, log_event, pipeline_lock,
                  setup_logging, short_error)
 from .ingest import file_sha256, ingest
 from .report import report
@@ -52,14 +53,26 @@ def cmd_batch_step(args) -> int:
 
 def cmd_run(args) -> int:
     """Run ingest..load for a file. Every step is idempotent, so running it again is always safe.
-    --from-step retries from one step on (after a failure, say) without redoing the earlier ones."""
+    --from-step starts at a later step (after a failure, say). --retries N retries a failed step up to
+    N times before giving up: a failed step rolled back completely, so a retry starts clean."""
     batch_id = file_sha256(args.file)
     with connect() as conn, pipeline_lock(conn):
         for step in STEPS[STEPS.index(args.from_step or "ingest"):]:
-            if step == "ingest":
-                ingest(conn, args.file)
-            else:
-                _BATCH_STEPS[step](conn, batch_id)
+            for attempt in range(args.retries + 1):
+                try:
+                    if step == "ingest":
+                        ingest(conn, args.file)
+                    else:
+                        _BATCH_STEPS[step](conn, batch_id)
+                    break
+                except (GateStop, StepError):  # deterministic, a retry cannot change the outcome
+                    raise
+                except Exception as exc:
+                    if attempt == args.retries:
+                        raise
+                    log_event("WARNING", "step_retry", step=step, batch_id=batch_id, attempt=attempt + 1,
+                              error=short_error(exc))
+                    time.sleep(args.retry_delay)
     print(batch_id)
     return EXIT_OK
 
@@ -101,6 +114,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="ingest, validate, clean, aggregate and load a file")
     p.add_argument("--file", required=True)
     p.add_argument("--from-step", choices=STEPS, help="start at this step (default: ingest)")
+    p.add_argument("--retries", type=int, default=0, help="retry a failed step this many times (default: 0)")
+    p.add_argument("--retry-delay", type=float, default=5.0, help="seconds between retries (default: 5)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("report", help="print the data-quality report for a batch")

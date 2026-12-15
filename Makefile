@@ -1,35 +1,17 @@
-# Convenience targets, run from the repo root. Set DATABASE_URL (and optionally NETLOGS_SCHEMA) first.
-export PYTHONPATH := src
-PY ?= python
-FILE ?= data/network_logs_dirty.csv
+# Helpers for what the CLI does not cover: database in Docker, analytics through psql, benchmark, dev reset.
+# The pipeline itself is run with `python -m netlogs.cli` (see README). Needs DATABASE_URL, optionally NETLOGS_SCHEMA.
+.PHONY: db-up analytics bench reset
 
-.PHONY: db-up db-wait init run report analytics test bench reset
-
-db-up:
+db-up:        # PostgreSQL 14 in Docker, waits until it accepts connections
 	docker run --name netlogs-pg -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=netlogs -p 5432:5432 -d postgres:14
-
-db-wait:
 	until docker exec netlogs-pg pg_isready -h 127.0.0.1 -U postgres -d netlogs; do sleep 1; done
 
-init:
-	$(PY) -m netlogs.cli init-db
-
-run:
-	$(PY) -m netlogs.cli run --file $(FILE)
-
-report:
-	$(PY) -m netlogs.cli report --file $(FILE) --out reports/dq_report.md
-
-analytics:
+analytics:    # Q1, Q2, Q3 in the pipeline schema
 	PGOPTIONS="$${NETLOGS_SCHEMA:+-c search_path=$$NETLOGS_SCHEMA}" psql "$$DATABASE_URL" -f sql/analytics.sql
 
-test:
-	$(PY) -m netlogs.cli test
+bench:        # 1.03M synthetic rows, writes reports/benchmark.md (uses its own schema)
+	python scripts/benchmark.py --replay --out reports/benchmark.md
 
-bench:
-	$(PY) scripts/benchmark.py --replay --out reports/benchmark.md
-
-# Development only. Refuses to run without a dedicated schema.
-reset:
+reset:        # development only, refuses to run without a dedicated schema
 	@test -n "$(NETLOGS_SCHEMA)" && test "$(NETLOGS_SCHEMA)" != public || { echo "set NETLOGS_SCHEMA to a dedicated schema first"; exit 1; }
 	psql "$$DATABASE_URL" -c "DROP SCHEMA IF EXISTS $(NETLOGS_SCHEMA) CASCADE"

@@ -103,10 +103,16 @@ FROM mart_batch_work
 WHERE batch_id = %(batch_id)s;
 
 
--- Summary row for the step log. rows_in is what the work table held and rows_out is what the
--- mart now holds for the affected dates. The caller checks they are equal and rolls back if not.
+-- Summary row for the step log. rows_in is what the work table held and rows_out is what the mart
+-- now holds for the affected dates. work_events vs staged_events is the staleness guard: if another
+-- batch changed staging for these dates after aggregate ran, the hand-off rows are out of date.
+-- The caller checks both pairs and rolls back the swap if either differs.
 SELECT
     (SELECT count(*) FROM mart_batch_work WHERE batch_id = %(batch_id)s)                          AS rows_in,
     (SELECT count(*) FROM mart_daily_network_stats
       WHERE event_date IN (SELECT event_date FROM load_dates))                                    AS rows_out,
-    (SELECT count(*) FROM load_dates)                                                             AS dates_swapped;
+    (SELECT count(*) FROM load_dates)                                                             AS dates_swapped,
+    (SELECT COALESCE(sum(total_events), 0)::bigint FROM mart_batch_work
+      WHERE batch_id = %(batch_id)s)                                                              AS work_events,
+    (SELECT count(*) FROM load_dates d
+       JOIN stg_network_logs s ON s.event_ts >= d.event_date AND s.event_ts < d.event_date + 1)   AS staged_events;

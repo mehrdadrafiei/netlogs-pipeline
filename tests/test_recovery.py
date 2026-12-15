@@ -7,27 +7,15 @@ from datetime import date
 import pytest
 
 from helpers import (HEADER, MIXED_MART_ROWS, MIXED_REJECTED, MIXED_STAGED, assert_mart_matches_staging,
-                     filler_rows, row, scalar, snapshot, write_csv)
+                     filler_rows, gate_rows, row, scalar, snapshot, step_counts, write_csv)
 from netlogs.cli import main
-from netlogs.db import (EXIT_FAILED, EXIT_GATE_STOP, EXIT_LOCKED, EXIT_OK, connect, latest_status,
-                        pipeline_lock)
+from netlogs.db import (EXIT_FAILED, EXIT_GATE_STOP, EXIT_LOCKED, EXIT_OK, InjectedFailure, connect,
+                        latest_status, pipeline_lock)
 from netlogs.ingest import file_sha256
 
 
-@pytest.fixture
-def late_csv(tmp_path):
-    """A second batch: new keys, one on an old date the mart already has and one on a new date."""
-    return write_csv(tmp_path / "late.csv", [
-        row("2024-01-05 13:00:00", "10.0.0.1", "10.0.1.1", 80, 50, status="RESET"),
-        row("2024-07-01 08:00:00", "10.0.0.9", "10.0.1.1", 80, 60)])
-
-
 def bad_timestamp_csv(tmp_path, bad, total):
-    """total rows, bad of them with an empty timestamp."""
-    rows = [row(f"2024-06-15 02:{i // 60:02d}:{i % 60:02d}", f"10.8.0.{i + 1}", "10.8.1.1", 443, 100 + i)
-            for i in range(total - bad)]
-    rows += [row("", f"10.8.2.{i + 1}", "10.8.1.1", 443, 100) for i in range(bad)]
-    return write_csv(tmp_path / "gate.csv", rows)
+    return write_csv(tmp_path / "gate.csv", gate_rows(bad, total))   # total rows, bad of them with an empty timestamp
 
 
 # ---- the 5 percent timestamp gate --------------------------------------------------------------
@@ -79,6 +67,31 @@ def test_a_failed_rerun_keeps_the_previous_output(db, mixed_csv, full_run, monke
     monkeypatch.setenv("NETLOGS_FAIL_AT", fail_at)
     assert main(["run", "--file", str(mixed_csv), "--from-step", fail_at.split(":")[0]]) == EXIT_FAILED
     assert snapshot(db) == baseline
+
+
+def test_run_retries_a_transient_failure(db, mixed_csv, monkeypatch):
+    # aggregate fails once, as a dropped lock or a deadlock would, and the second attempt succeeds
+    fired = []
+
+    def flaky(step, point):
+        if (step, point) == ("aggregate", "after_sql") and not fired:
+            fired.append(1)
+            raise InjectedFailure("transient")
+
+    monkeypatch.setattr("netlogs.aggregate.fail_point", flaky)
+    assert main(["run", "--file", str(mixed_csv), "--retries", "1", "--retry-delay", "0"]) == EXIT_OK
+    assert step_counts(db, "FAILED") == {"aggregate": 1}              # the failed attempt stays in the ledger
+    assert scalar(db, "SELECT count(*) FROM mart_daily_network_stats") == MIXED_MART_ROWS
+    assert_mart_matches_staging(db)
+
+
+def test_retries_are_bounded_and_gate_stops_are_not_retried(db, mixed_csv, tmp_path, monkeypatch):
+    monkeypatch.setenv("NETLOGS_FAIL_AT", "clean:after_sql")
+    assert main(["run", "--file", str(mixed_csv), "--retries", "2", "--retry-delay", "0"]) == EXIT_FAILED
+    assert step_counts(db, "FAILED") == {"clean": 3}                  # 1 attempt + 2 retries, then give up
+    gate = str(bad_timestamp_csv(tmp_path, 6, 100))
+    assert main(["run", "--file", gate, "--retries", "2", "--retry-delay", "0"]) == EXIT_GATE_STOP
+    assert step_counts(db, "FAILED")["validate"] == 1                 # deterministic stop, tried once
 
 
 # ---- bad input and schema changes --------------------------------------------------------------
@@ -153,3 +166,14 @@ def test_retract_a_batch_with_the_runbook_steps(db, full_run, late_csv):
     assert main(["aggregate", "--batch-id", late_id]) == EXIT_OK
     assert main(["load", "--batch-id", late_id]) == EXIT_OK
     assert snapshot(db)["mart"] == mart_before                        # exactly the state before the late batch
+
+def test_load_refuses_a_stale_hand_off(db, mixed_csv, full_run, late_csv):
+    # The late batch is cleaned, so staging now holds an event on 2024-01-05 that the mixed batch's
+    # aggregate never counted. Loading the mixed batch's old hand-off rows would publish stale numbers.
+    mart_before = snapshot(db)["mart"]
+    for step in ("ingest", "validate", "clean"):
+        assert main([step, "--file", str(late_csv)]) == EXIT_OK
+    assert main(["load", "--file", str(mixed_csv)]) == EXIT_FAILED
+    assert snapshot(db)["mart"] == mart_before                        # the swap rolled back
+    assert main(["run", "--file", str(late_csv)]) == EXIT_OK          # the normal path recomputes the dates
+    assert_mart_matches_staging(db)
