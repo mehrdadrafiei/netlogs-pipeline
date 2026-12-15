@@ -2,8 +2,8 @@
 # The pipeline itself is run with `python -m netlogs.cli` (see README). Needs DATABASE_URL, optionally NETLOGS_SCHEMA.
 .PHONY: db-up analytics bench reset
 
-db-up:        # PostgreSQL 14 in Docker, waits until it accepts connections
-	docker run --name netlogs-pg -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=netlogs -p 5432:5432 -d postgres:14
+db-up:        # PostgreSQL 14 in Docker: starts the container if it exists, creates it otherwise
+	docker start netlogs-pg 2>/dev/null || docker run --name netlogs-pg -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=netlogs -p 5432:5432 -d postgres:14
 	until docker exec netlogs-pg pg_isready -h 127.0.0.1 -U postgres -d netlogs; do sleep 1; done
 
 analytics:    # Q1, Q2, Q3 in the pipeline schema
