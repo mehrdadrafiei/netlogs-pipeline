@@ -19,12 +19,12 @@ evolution and PII: [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
 ## Setup
 
-Requires Python 3.10+ and PostgreSQL 14+ (tested on 14.25). Put `network_logs_dirty.csv` in `data/` (git-ignored,
+Requires Python 3.10+, PostgreSQL 14+ (tested on 14.25) and the `psql` client (used by `make analytics` and the runbook). Put `network_logs_dirty.csv` in `data/` (git-ignored,
 never committed).
 
 ```bash
 make db-up                                  # PostgreSQL 14 in Docker, skip if you already have one
-python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt   # psycopg 3, pytest
+python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt   # psycopg 3, pytest
 export PYTHONPATH=src
 export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/netlogs
 export NETLOGS_SCHEMA=netlogs_dev           # optional: isolate all objects in one schema

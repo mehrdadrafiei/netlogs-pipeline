@@ -3,7 +3,7 @@
 - batch_id: `c9d80a0be9cb4006a5cae9f05986b6f33a13ee97c64a4111feea881a0830b4db`
 - source file: network_logs_dirty.csv (855,087 bytes)
 - raw rows: 10,300
-- generated: 2026-12-14T06:48:07+00:00
+- generated: 2026-12-15T06:16:29+00:00
 
 ## Alerts
 
@@ -13,11 +13,11 @@
 
 | step | status | seconds | rows in | rows out | rows rejected | attempts |
 |---|---|---|---|---|---|---|
-| ingest | SUCCEEDED | 0 | 10300 | 0 | 0 | 2 |
-| validate | SUCCEEDED | 2.63 | 10300 | 10300 | 631 | 2 |
-| clean | SUCCEEDED | 2.22 | 10300 | 9382 | 918 | 2 |
-| aggregate | SUCCEEDED | 0.73 | 9382 | 9382 |  | 2 |
-| load | SUCCEEDED | 0.1 | 9382 | 9382 |  | 2 |
+| ingest | SUCCEEDED | 0.16 | 10300 | 10300 | 0 | 1 |
+| validate | SUCCEEDED | 2.82 | 10300 | 10300 | 631 | 1 |
+| clean | SUCCEEDED | 2.23 | 10300 | 9382 | 918 | 1 |
+| aggregate | SUCCEEDED | 0.16 | 9382 | 9382 |  | 1 |
+| load | SUCCEEDED | 0.08 | 9382 | 9382 |  | 1 |
 
 ## Quarantine by reason
 

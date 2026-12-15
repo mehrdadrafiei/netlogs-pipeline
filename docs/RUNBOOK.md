@@ -28,7 +28,7 @@ connection ends the process, so the command is simply re-run. Demonstration with
 ```bash
 export NETLOGS_FAIL_AT=aggregate:after_sql     # also: ingest:after_copy, clean:after_sql, load:after_sql
 python -m netlogs.cli run --file F; echo $?    # 1, ingest, validate and clean succeeded
-psql "$DATABASE_URL" -c "SELECT count(*) FROM mart_batch_work"   # 0, the failed step left nothing
+psql "$DATABASE_URL" -c "SELECT count(*) FROM mart_batch_work"   # 0 for a new batch: the failed step left nothing
 unset NETLOGS_FAIL_AT
 python -m netlogs.cli run --file F --from-step aggregate
 ```
