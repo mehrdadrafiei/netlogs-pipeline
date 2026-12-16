@@ -1,5 +1,8 @@
 # Network logs pipeline
 
+**[Live Demo](https://netlogs-pipeline.ai.studio/)** · **[Architecture & Design](DESIGN.md)**
+
+
 A batch pipeline for network logs (**CSV → raw → staging + quarantine → daily mart**), built as a small Python CLI
 around plain SQL files on PostgreSQL 14+. It validates strictly, quarantines every rejected row with a reason code,
 and is idempotent at every layer, so any step or full run can be repeated safely.
