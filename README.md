@@ -1,6 +1,6 @@
 # Network logs pipeline
 
-**[Live Demo](https://netlogs-pipeline.ai.studio/)** · **[Architecture & Design](DESIGN.md)**
+**[Live Demo](https://netlogs-pipeline.ai.studio/)** 
 
 
 A batch pipeline for network logs (**CSV → raw → staging + quarantine → daily mart**), built as a small Python CLI
